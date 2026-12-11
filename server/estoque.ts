@@ -4,7 +4,8 @@ import { config } from './config.js';
 
 /**
  * Acerto de estoque em grupo, com o mesmo lançamento do BM-Scan (ajusteEstoque), produto a produto:
- *  - PRODUTOSPRINCIPAL → PRODUTOSREFERENCIA (só a ATIVO = 'S') → PRODUTOSREFEMPRESA (estoque e reservas da empresa).
+ *  - Uma linha por referência: PRODUTOSPRINCIPAL → PRODUTOSREFERENCIA (todas; o cliente pode usar várias por produto)
+ *    → PRODUTOSREFEMPRESA (estoque e reservas da empresa). Contagem, estoque e acerto são todos pela referência.
  *  - O saldo real é o do PRODUTOSCARDEX (entradas − saídas); PRODUTOSREFEMPRESA.ESTOQUE é só o espelho dele.
  *    Nunca ler o saldo do ESTOQUEQTDADE da última linha: fica NULL até o Delphi recalcular o cardex.
  *  - A contagem física não inclui as unidades reservadas (DAV, OS, PV, EF): o estoque gravado é contada + reserva.
@@ -194,7 +195,8 @@ export function createEstoqueRouter() {
    * GET /api/estoque/produtos?busca=&marca=&classe=&inativos=1&comEstoque=1&contados=1 : até LIMITE referências,
    * em ordem de descrição, já filtradas aqui: ler a tabela toda levava quase 1 min num servidor remoto (Retensul).
    * Sem JOIN (no DBISAM remoto levava minutos): os produtos vêm em lotes pela descrição (ORDER BY só DESCRICAO, que
-   * usa o índice; com ", ID" ia de 1 s para 10 s) e cada lote busca as referências ativas e o estoque pelo ID.
+   * usa o índice; com ", ID" ia de 1 s para 10 s) e cada lote busca as referências e o estoque pelo ID. A referência
+   * com ATIVO = 'N' é inativa (só com inativos=1); outros valores ("1", "2"… no Retensul) contam como ativa.
    * "Com estoque" e "contados" partem das referências (poucas) e restringem os produtos por IN, em vez de varrer
    * a tabela. Lê mais lotes enquanto faltar linha (produto sem referência ou sem estoque na empresa), até MAX_LOTES.
    * limitado = há mais produtos além dos que vieram.
@@ -205,7 +207,12 @@ export function createEstoqueRouter() {
       const emp = config.idEmpresa;
       const conds: string[] = [];
       const params: Record<string, any> = {};
-      if (q.inativos !== '1') conds.push("ATIVO = 'S'");
+      // Com os inativos também, a condição continua citando o ATIVO: assim o DBISAM usa o índice dele. Sem ela, a
+      // busca percorria a tabela pela ordem da descrição (Retensul: 41 s contra 3 s).
+      conds.push(q.inativos === '1' ? "(ATIVO = 'S' OR ATIVO <> 'S' OR ATIVO IS NULL)" : "ATIVO = 'S'");
+      // Referência inativa filtrada aqui, não no SQL: o OR no ATIVO deixava a consulta das referências 4x mais lenta
+      const refOk = (r: Linha) => q.inativos === '1' || String(r.ativo_ref ?? '').trim() !== 'N';
+      const COLS_REF = 'ID id, ID_PRODUTO id_produto, REFERENCIA referencia, EAN ean, DESCRICAO descricao_ref, ATIVO ativo_ref';
       if (q.marca) {
         conds.push('MARCA = :marca');
         params.marca = q.marca;
@@ -218,9 +225,18 @@ export function createEstoqueRouter() {
       }
       const busca = String(q.busca || '').trim().toUpperCase();
       if (busca) {
-        conds.push(`(UPPER(DESCRICAO) LIKE :busca OR UPPER(MARCA) LIKE :busca${/^\d{1,9}$/.test(busca) ? ' OR ID = :cod' : ''})`);
         params.busca = `%${busca}%`;
         params.cod = Number(busca);
+        // também pelo código da referência e pelo EAN (como no BM-Scan)
+        // ponytail: até 1.000 produtos achados pela referência; busca curta demais cai no aviso de limite
+        const porRef = await consultar(`SELECT ID_PRODUTO id_produto FROM PRODUTOSREFERENCIA WHERE UPPER(REFERENCIA) LIKE :busca OR EAN = :ean TOP 1000`, {
+          busca: params.busca,
+          ean: busca,
+        });
+        const ids = [...new Set(porRef.map((r) => Number(r.id_produto)))];
+        conds.push(
+          `(UPPER(DESCRICAO) LIKE :busca OR UPPER(MARCA) LIKE :busca${/^\d{1,9}$/.test(busca) ? ' OR ID = :cod' : ''}${ids.length ? ` OR ID IN (${sqlListaInteiros(ids)})` : ''})`,
+        );
       }
       const classes = consultar('SELECT CLASSE classe, DESCRICAO descricao FROM PRODUTOSCLASSE');
       classes.catch(() => {});
@@ -232,10 +248,10 @@ export function createEstoqueRouter() {
         permitidas = new Set(permitidas ? ids.filter((id) => permitidas!.has(id)) : ids);
       };
       if (q.contados === '1') restringir(await lerEmLotes(`SELECT ID id, ID_REF id_ref FROM ${CONTAGEM} WHERE ID_EMPRESA = :emp AND ID > :ult ORDER BY id TOP ${TAM_LOTE}`, { emp }, 'id'));
-      if (q.comEstoque === '1') restringir(await lerEmLotes(`SELECT ID_REF id_ref FROM PRODUTOSREFEMPRESA WHERE ID_EMPRESA = :emp AND ESTOQUE > 0 AND ID_REF > :ult ORDER BY id_ref TOP ${TAM_LOTE}`, { emp }, 'id_ref'));
+      if (q.comEstoque === '1') restringir(await lerEmLotes(`SELECT ID_REF id_ref FROM PRODUTOSREFEMPRESA WHERE ID_EMPRESA = :emp AND ESTOQUE <> 0 AND ID_REF > :ult ORDER BY id_ref TOP ${TAM_LOTE}`, { emp }, 'id_ref'));
       let refsPermitidas: Linha[] | null = null;
       if (permitidas) {
-        refsPermitidas = await consultarPorIds((l) => `SELECT ID id, ID_PRODUTO id_produto FROM PRODUTOSREFERENCIA WHERE ATIVO = 'S' AND ID IN (${l})`, [...(permitidas as Set<number>)]);
+        refsPermitidas = (await consultarPorIds((l) => `SELECT ${COLS_REF} FROM PRODUTOSREFERENCIA WHERE ID IN (${l})`, [...(permitidas as Set<number>)])).filter(refOk);
         // ponytail: um IN só com todos os produtos (a consulta tem TOP, não corta no maxRows); 9 mil IDs na base local ok
         conds.push(`ID IN (${sqlListaInteiros([...new Set(refsPermitidas.map((r) => r.id_produto))])})`);
       }
@@ -261,7 +277,7 @@ export function createEstoqueRouter() {
         const ids = new Set(prods.map((a) => Number(a.id)));
         const refs = refsPermitidas
           ? refsPermitidas.filter((r) => ids.has(Number(r.id_produto)))
-          : await consultar(`SELECT ID id, ID_PRODUTO id_produto FROM PRODUTOSREFERENCIA WHERE ATIVO = 'S' AND ID_PRODUTO IN (${sqlListaInteiros([...ids])})`);
+          : (await consultar(`SELECT ${COLS_REF} FROM PRODUTOSREFERENCIA WHERE ID_PRODUTO IN (${sqlListaInteiros([...ids])})`)).filter(refOk);
         const estoques = new Map(
           (
             await consultar(
@@ -271,13 +287,13 @@ export function createEstoqueRouter() {
             )
           ).map((e) => [Number(e.id_ref), e]),
         );
-        // mesmo resultado do JOIN: produto → referência ativa → estoque da empresa
+        // mesmo resultado do JOIN: produto → cada referência → estoque da empresa
         const porProduto = new Map<number, Linha[]>();
         for (const r of refs) porProduto.set(Number(r.id_produto), [...(porProduto.get(Number(r.id_produto)) ?? []), r]);
         for (const a of prods) {
           for (const r of porProduto.get(Number(a.id)) ?? []) {
             const e = estoques.get(Number(r.id));
-            if (e) lista.push({ ...a, ...e });
+            if (e) lista.push({ ...a, ...e, referencia: r.referencia, ean: r.ean, descricao_ref: r.descricao_ref, ativo_ref: r.ativo_ref });
           }
         }
         if (!cheio) break;
@@ -296,18 +312,21 @@ export function createEstoqueRouter() {
               idRef: Number(r.id_ref),
               id: Number(r.id),
               descricao: String(r.descricao || '').trim(),
+              referencia: String(r.referencia || '').trim(),
+              ean: String(r.ean || '').trim(),
+              descricaoRef: String(r.descricao_ref || '').trim(),
               marca: String(r.marca || '').trim(),
               classe,
               nomeClasse: descClasse.get(classe) || '',
               un,
-              ativo: String(r.ativo || '').trim() === 'S',
+              ativo: String(r.ativo || '').trim() === 'S' && String(r.ativo_ref || '').trim() !== 'N',
               estoque,
               reserva,
               disponivel: r3(estoque - reserva),
               casas: String(r.balanca || '').trim() === 'S' || UN_FRACIONADA.has(un) || !Number.isInteger(estoque) ? 3 : 0,
             };
           })
-          .sort((a, b) => a.descricao.localeCompare(b.descricao, 'pt-BR')),
+          .sort((a, b) => a.descricao.localeCompare(b.descricao, 'pt-BR') || a.referencia.localeCompare(b.referencia, 'pt-BR', { numeric: true })),
       });
     } catch (err: any) {
       res.status(err?.status || 500).json({ error: err.message });

@@ -3,19 +3,21 @@
 Criado a partir do **CalcPV-CTM** (mesma casca: login pelo token da bmAPI, sidebar, `ListaCrm`, avisos, tema
 claro/escuro), com a paleta âmbar da BMsoft e uma tela só, **Acerto de Estoque**:
 
-1. Lista os produtos (ativos, ou também os inativos) com a referência ativa (`PRODUTOSREFERENCIA.ATIVO = 'S'`)
-   e o estoque da empresa (`PRODUTOSREFEMPRESA.ESTOQUE`), mais Reservado (DAV + OS + PV + EF) e Disponível; código e
-   nome da classe (`PRODUTOSCLASSE`) antes da descrição. Numa linha própria, os filtros: marca e classe por lista (só o
-   valor escolhido) e os toggles "Só contados", "Somente com estoque" (estoque > 0) e "Exibir inativos" (os produtos
-   com `ATIVO <> 'S'` vêm sempre do servidor, marcados como INATIVO, e a tela só os esconde).
+1. Lista uma linha por referência (`PRODUTOSREFERENCIA`: o cliente pode usar várias por produto), com o código da
+   referência e a descrição dela, e o estoque da empresa por referência (`PRODUTOSREFEMPRESA.ESTOQUE`), mais Reservado
+   (DAV + OS + PV + EF) e Disponível; código e nome da classe (`PRODUTOSCLASSE`) antes da descrição. Contagem, estoque
+   e acerto são todos pela referência (`ID_REF` / `ID_REFERENCIA`). Numa linha própria, os filtros: marca e classe por
+   lista (só o valor escolhido) e os toggles "Só contados", "Somente com estoque" (estoque diferente de zero,
+   positivo ou negativo) e "Exibir inativos" (produto com `ATIVO <> 'S'` ou referência com `ATIVO = 'N'`, marcados
+   como INATIVO; outros valores no `ATIVO` da referência, como "1" e "2", contam como ativa).
    A lista traz no máximo 500 produtos, em ordem de descrição, já filtrados no servidor (busca, marca, classe e os
    toggles); passando disso, a barra avisa para filtrar. Os produtos vêm em lotes e cada lote busca as referências e
    o estoque pelo ID, sem JOIN (no DBISAM de um servidor remoto o JOIN levava minutos). A busca procura na descrição,
-   na marca e no código; a classe traz também as filhas ("068" traz "068.009"). As listas de marca e classe vêm do
+   na marca, no código do produto e no código e EAN da referência; a classe traz também as filhas ("068" traz "068.009"). As listas de marca e classe vêm do
    cadastro (`PRODUTOSMARCAS` e `PRODUTOSCLASSE`). O Acertar Estoque vale para toda a contagem gravada, mesmo a de
    produtos que não estão na lista.
-   **Imprimir** gera a folha de contagem (A4) com os produtos da lista (filtros, busca e ordem da tela): código, classe,
-   descrição, marca, unidade e um quadro em branco para anotar a contagem, mais "Contado por / Data / Conferido por".
+   **Imprimir** gera a folha de contagem (A4) com os produtos da lista (filtros, busca e ordem da tela): código, referência,
+   classe, descrição, marca, unidade e um quadro em branco para anotar a contagem, mais "Contado por / Data / Conferido por".
    Sem o estoque do sistema (contagem cega).
 2. A coluna **Contado** é editável (padrão bancário; 3 casas nas unidades fracionadas, nos produtos de balança e
    quando o estoque atual tem decimais; inteiro nas demais). Enter ou seta para baixo vão para a linha seguinte.
@@ -57,6 +59,15 @@ Leitura: `PRODUTOSPRINCIPAL`, `PRODUTOSREFERENCIA`, `PRODUTOSCLASSE`. Leitura e 
 `PRODUTOSCARDEX` (inclusão dos lançamentos de ajuste), `ESP_ACE_CONTAGEM` (própria do app: a contagem).
 
 ## Histórico
+
+### 1.0.2 — 11/12/2026
+- Lista por referência: uma linha para cada referência do produto (o cliente pode usar várias), com a coluna
+  Referência e a descrição da referência; a folha de contagem também traz a referência.
+- Só a referência com `Ativo = 'N'` conta como inativa (aparece com "Exibir inativos"); referências com outros
+  valores (`1`, `2`, `5`) agora aparecem.
+- Busca também pelo código da referência e pelo EAN.
+- "Somente com estoque" mostra estoque diferente de zero (positivo ou negativo).
+- Busca com "Exibir inativos" no Retensul caiu de ~47 s para ~7 s.
 
 ### 1.0.1 — 10/12/2026
 - Lista com no máximo 500 produtos, já filtrados no servidor (busca, marca, classe e os toggles); passando disso, a

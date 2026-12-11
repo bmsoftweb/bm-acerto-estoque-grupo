@@ -97,6 +97,10 @@ export interface ProdutoEstoque {
   idRef: number;
   id: number;
   descricao: string;
+  /** PRODUTOSREFERENCIA.REFERENCIA, EAN e DESCRICAO: o produto pode ter várias referências */
+  referencia: string;
+  ean: string;
+  descricaoRef: string;
   marca: string;
   classe: string;
   nomeClasse: string;

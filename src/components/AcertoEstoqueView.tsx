@@ -150,7 +150,8 @@ export const AcertoEstoqueView: React.FC = () => {
     });
     const a = agendados.current.get(p.idRef);
     if (a) clearTimeout(a.timer);
-    agendados.current.set(p.idRef, { valor, descricao: p.descricao, timer: window.setTimeout(() => gravar(p.idRef, valor, p.descricao), ESPERA_GRAVAR) });
+    const descricao = p.referencia ? `${p.descricao} (ref. ${p.referencia})` : p.descricao;
+    agendados.current.set(p.idRef, { valor, descricao, timer: window.setTimeout(() => gravar(p.idRef, valor, descricao), ESPERA_GRAVAR) });
   };
 
   // O acerto vale para toda a contagem gravada, não só para os produtos que estão na lista
@@ -269,14 +270,14 @@ export const AcertoEstoqueView: React.FC = () => {
               checked={comEstoque}
               onChange={setComEstoque}
               label={<span className="text-[11px] text-stone-500 whitespace-nowrap">Somente com estoque</span>}
-              title="Mostrar só os produtos com estoque maior que zero"
+              title="Mostrar só os produtos com estoque diferente de zero (positivo ou negativo)"
             />
             <Toggle
               size="sm"
               checked={inativos}
               onChange={setInativos}
               label={<span className="text-[11px] text-stone-500 whitespace-nowrap">Exibir inativos</span>}
-              title="Mostrar também os produtos inativos"
+              title="Mostrar também os produtos e as referências inativos"
             />
           </>
         }
@@ -327,21 +328,20 @@ export const AcertoEstoqueView: React.FC = () => {
         vazio={filtrando ? 'Nenhum produto com estes filtros.' : 'Nenhum produto com estoque nesta empresa.'}
         colunas={[
           { key: 'id', label: 'Código', alinhar: 'numero', largura: 80 },
+          { key: 'referencia', label: 'Referência', largura: 110 },
           { key: 'classe', label: 'Classe', largura: 80 },
           { key: 'nomeClasse', label: 'Nome da classe', largura: 180 },
           {
             key: 'descricao',
             label: 'Descrição do produto',
             largura: 320,
-            render: (p) =>
-              p.ativo ? (
-                p.descricao
-              ) : (
-                <span className="text-stone-400 dark:text-stone-500">
-                  {p.descricao}
-                  <span className="ml-1.5 px-1 py-px rounded bg-stone-200 dark:bg-stone-700 text-[9px] font-semibold text-stone-500 dark:text-stone-300">INATIVO</span>
-                </span>
-              ),
+            render: (p) => (
+              <span className={p.ativo ? undefined : 'text-stone-400 dark:text-stone-500'}>
+                {p.descricao}
+                {p.descricaoRef && <span className="text-stone-400 dark:text-stone-500"> · {p.descricaoRef}</span>}
+                {!p.ativo && <span className="ml-1.5 px-1 py-px rounded bg-stone-200 dark:bg-stone-700 text-[9px] font-semibold text-stone-500 dark:text-stone-300">INATIVO</span>}
+              </span>
+            ),
           },
           { key: 'marca', label: 'Marca', largura: 120 },
           { key: 'un', label: 'Un', alinhar: 'centro', largura: 50, render: (p) => p.un || '–' },

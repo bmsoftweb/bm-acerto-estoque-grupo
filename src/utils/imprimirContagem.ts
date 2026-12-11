@@ -10,7 +10,8 @@ export function montarFolhaContagem(produtos: ProdutoEstoque[], empresa: string,
   const linhas = produtos
     .map(
       (p) =>
-        `<tr><td class="n">${p.id}</td><td>${esc(p.classe)}</td><td>${esc(p.descricao)}${p.ativo ? '' : ' <small>(inativo)</small>'}</td>` +
+        `<tr><td class="n">${p.id}</td><td>${esc(p.referencia)}</td><td>${esc(p.classe)}</td>` +
+        `<td>${esc(p.descricao)}${p.descricaoRef ? ` <small>· ${esc(p.descricaoRef)}</small>` : ''}${p.ativo ? '' : ' <small>(inativo)</small>'}</td>` +
         `<td>${esc(p.marca)}</td><td class="c">${esc(p.un)}</td><td class="conta"></td></tr>`,
     )
     .join('');
@@ -38,7 +39,7 @@ small { color: #666; }
 <div class="info"><span>${esc(empresa)}</span><span>Impresso em ${agora} · ${produtos.length.toLocaleString('pt-BR')} produto(s)</span></div>
 <div class="filtros">Filtros: ${filtros.length ? filtros.map(esc).join(' · ') : 'nenhum (todos os produtos ativos)'}</div>
 <div class="assin"><div>Contado por:<i></i></div><div>Data:<i></i></div><div>Conferido por:<i></i></div></div>
-<table><thead><tr><th class="n">Código</th><th>Classe</th><th>Descrição do produto</th><th>Marca</th><th class="c">Un</th><th>Contagem</th></tr></thead>
+<table><thead><tr><th class="n">Código</th><th>Referência</th><th>Classe</th><th>Descrição do produto</th><th>Marca</th><th class="c">Un</th><th>Contagem</th></tr></thead>
 <tbody>${linhas}</tbody></table>
 </body></html>`;
 }
