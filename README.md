@@ -1,0 +1,62 @@
+# AcertoEstoque — Acerto de Estoque em Grupo
+
+Criado a partir do **CalcPV-CTM** (mesma casca: login pelo token da bmAPI, sidebar, `ListaCrm`, avisos, tema
+claro/escuro), com a paleta âmbar da BMsoft e uma tela só, **Acerto de Estoque**:
+
+1. Lista os produtos (ativos, ou também os inativos) com a referência ativa (`PRODUTOSREFERENCIA.ATIVO = 'S'`)
+   e o estoque da empresa (`PRODUTOSREFEMPRESA.ESTOQUE`), mais Reservado (DAV + OS + PV + EF) e Disponível; código e
+   nome da classe (`PRODUTOSCLASSE`) antes da descrição. Numa linha própria, os filtros: marca e classe por lista (só o
+   valor escolhido) e os toggles "Só contados", "Somente com estoque" (estoque > 0) e "Exibir inativos" (os produtos
+   com `ATIVO <> 'S'` vêm sempre do servidor, marcados como INATIVO, e a tela só os esconde).
+   A bmAPI corta cada consulta no `maxRows` do servidor, então a lista é lida em lotes de 2.000 pela referência.
+   **Imprimir** gera a folha de contagem (A4) com os produtos da lista (filtros, busca e ordem da tela): código, classe,
+   descrição, marca, unidade e um quadro em branco para anotar a contagem, mais "Contado por / Data / Conferido por".
+   Sem o estoque do sistema (contagem cega).
+2. A coluna **Contado** é editável (padrão bancário; 3 casas nas unidades fracionadas, nos produtos de balança e
+   quando o estoque atual tem decimais; inteiro nas demais). Enter ou seta para baixo vão para a linha seguinte.
+   Cada produto é gravado na base do ERP logo depois de digitado (tabela `ESP_ACE_CONTAGEM`, com quem contou e quando),
+   e a contagem dos outros terminais aparece a cada 15 s: vários terminais contam ao mesmo tempo sem repetir produto.
+   A coluna **Situação** vem da tabela: Contado (e por quem), Acertado (de → para) ou Erro.
+   "Só contados" mostra só o que já foi digitado; "Limpar contagem" apaga a contagem inteira da empresa, de todos os
+   terminais e inclusive a dos acertados (o estoque não muda).
+3. **Acertar Estoque** acerta, um produto por vez, todos os contados ainda não acertados, pela quantidade gravada na
+   tabela, como no BM-Scan (`ajusteEstoque`):
+   - quantidade gravada = contada + reservada (a contagem física não inclui as reservas);
+   - saldo do cardex = soma das entradas − saídas do `PRODUTOSCARDEX` (nunca o `ESTOQUEQTDADE` da última linha);
+   - lança no cardex o movimento que zera o saldo e o que leva de 0 ao novo estoque, com os valores (custos e preços)
+     repetidos do último lançamento com custo médio (`CUSTOMEDIO > 0`; os que o Delphi ainda não recalculou ficam com
+     o custo vazio), ou do último lançamento se nenhum tiver; histórico `AJUSTE DE ESTOQUE (CONTAGEM)`, `ATCUSTO = 'N'`,
+     `CORRECAOAPONTAMENTO = 'S'`;
+   - confere no cardex os lançamentos e o saldo final; só então grava `PRODUTOSREFEMPRESA.ESTOQUE` e `DATA_ESTOQUE`.
+   O produto que falha mostra o erro na coluna Situação e continua com a contagem para tentar de novo. O acertado não é
+   acertado de novo (desfaria as vendas feitas depois): para acertar outra vez, digite a nova contagem dele.
+
+Exemplo: estoque 20, reservado 9, contado 15 → o cardex (saldo 20) recebe saída de 20 e entrada de 24; estoque = 24.
+
+## Rodando
+
+```bash
+npm install
+cp .env.example .env      # preencha MYSQL_PASSWORD e SESSION_SECRET
+npm run dev               # http://localhost:3076
+```
+
+Antes do primeiro uso, rode `sql/001_contagem.sql` na base DBISAM da empresa (no MDBSYS, o arquivo inteiro); a
+reversão é `sql/001_contagem_reversao.sql`. O MySQL guarda só o cadastro de servidores da bmAPI (`bmapi.servidores`);
+a base do servidor precisa estar com `allowWrite=true` e, se tiver `TABELAS_LIBERADAS`, liberar `ESP_ACE_CONTAGEM`,
+`PRODUTOSREFEMPRESA` e `PRODUTOSCARDEX`. `npm run build:exe` gera `build/AcertoEstoque.exe`, como no CalcPV-CTM.
+
+## Tabelas
+
+Leitura: `PRODUTOSPRINCIPAL`, `PRODUTOSREFERENCIA`, `PRODUTOSCLASSE`. Leitura e gravação: `PRODUTOSREFEMPRESA` (`ESTOQUE`, `DATA_ESTOQUE`),
+`PRODUTOSCARDEX` (inclusão dos lançamentos de ajuste), `ESP_ACE_CONTAGEM` (própria do app: a contagem).
+
+## Histórico
+
+### 1.0.0 — 10/12/2026
+- Primeira versão: lista de produtos com estoque (código e nome da classe, reservado, disponível), contagem digitada
+  no grid e acerto em grupo pelo cardex, como no BM-Scan (custos do último lançamento com custo médio).
+- Contagem gravada na base do ERP (`ESP_ACE_CONTAGEM`, `sql/001_contagem.sql`), compartilhada entre os terminais,
+  com quem contou, quando e a situação (contado, acertado, erro); produto acertado não é acertado de novo.
+- Filtros de marca e classe por lista, busca, "Só contados", "Somente com estoque" e "Exibir inativos".
+- Botão Imprimir: folha de contagem (A4) dos produtos da lista, com espaço para anotar a contagem.
