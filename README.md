@@ -8,7 +8,12 @@ claro/escuro), com a paleta âmbar da BMsoft e uma tela só, **Acerto de Estoque
    nome da classe (`PRODUTOSCLASSE`) antes da descrição. Numa linha própria, os filtros: marca e classe por lista (só o
    valor escolhido) e os toggles "Só contados", "Somente com estoque" (estoque > 0) e "Exibir inativos" (os produtos
    com `ATIVO <> 'S'` vêm sempre do servidor, marcados como INATIVO, e a tela só os esconde).
-   A bmAPI corta cada consulta no `maxRows` do servidor, então a lista é lida em lotes de 2.000 pela referência.
+   A lista traz no máximo 500 produtos, em ordem de descrição, já filtrados no servidor (busca, marca, classe e os
+   toggles); passando disso, a barra avisa para filtrar. Os produtos vêm em lotes e cada lote busca as referências e
+   o estoque pelo ID, sem JOIN (no DBISAM de um servidor remoto o JOIN levava minutos). A busca procura na descrição,
+   na marca e no código; a classe traz também as filhas ("068" traz "068.009"). As listas de marca e classe vêm do
+   cadastro (`PRODUTOSMARCAS` e `PRODUTOSCLASSE`). O Acertar Estoque vale para toda a contagem gravada, mesmo a de
+   produtos que não estão na lista.
    **Imprimir** gera a folha de contagem (A4) com os produtos da lista (filtros, busca e ordem da tela): código, classe,
    descrição, marca, unidade e um quadro em branco para anotar a contagem, mais "Contado por / Data / Conferido por".
    Sem o estoque do sistema (contagem cega).
@@ -52,6 +57,13 @@ Leitura: `PRODUTOSPRINCIPAL`, `PRODUTOSREFERENCIA`, `PRODUTOSCLASSE`. Leitura e 
 `PRODUTOSCARDEX` (inclusão dos lançamentos de ajuste), `ESP_ACE_CONTAGEM` (própria do app: a contagem).
 
 ## Histórico
+
+### 1.0.1 — 10/12/2026
+- Lista com no máximo 500 produtos, já filtrados no servidor (busca, marca, classe e os toggles); passando disso, a
+  barra avisa para usar a busca ou os filtros. Em servidor remoto (Retensul, 25 mil produtos) a lista não carregava.
+- Consulta sem JOIN e ordenada só pela descrição (usa o índice): no Retensul, ~4 s sem filtro e ~7 s com estoque.
+- Busca na descrição, na marca e no código; classe traz também as filhas; marcas e classes vêm do cadastro.
+- Acertar Estoque vale para toda a contagem gravada, mesmo a de produtos que não estão na lista.
 
 ### 1.0.0 — 10/12/2026
 - Primeira versão: lista de produtos com estoque (código e nome da classe, reservado, disponível), contagem digitada

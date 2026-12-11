@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eraser, Loader2, PackageCheck, Printer } from 'lucide-react';
-import { acertarEstoque, fetchContagem, fetchProdutosEstoque, ItemContagem, limparContagem, ProdutoEstoque, salvarContagem } from '../services/api';
+import { acertarEstoque, fetchContagem, fetchFiltros, fetchProdutosEstoque, ItemContagem, limparContagem, ProdutoEstoque, salvarContagem } from '../services/api';
 import { formatDateTimeBR, formatQtd } from '../utils/formatters';
 import { imprimirContagem } from '../utils/imprimirContagem';
 import { lerSessao } from '../utils/session';
@@ -19,16 +19,17 @@ type Contagem = Record<number, Item>;
 // A contagem fica na base do ERP (ESP_ACE_CONTAGEM), a mesma para todos os terminais: cada produto é gravado
 // logo depois de digitado, e a contagem dos outros terminais chega a cada 15 s.
 const ESPERA_GRAVAR = 600;
+/** Espera o fim da digitação na busca antes de pedir ao servidor */
+const ESPERA_BUSCA = 400;
 const INTERVALO_ATUALIZAR = 15000;
 
 const paraMapa = (lista: ItemContagem[]): Contagem => Object.fromEntries(lista.map((i) => [i.idRef, { ...i, contada: String(i.contada) }]));
 const novoItem = (idRef: number): Item => ({ idRef, contada: '', usuario: '', contadaEm: null, situacao: 'C', antes: 0, depois: 0, acertadoEm: null, erro: '' });
 
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
-const ordenadas = (lista: string[]) => [...new Set(lista.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
 /** Classe como aparece na lista do filtro: "COD - NOME" */
-const textoClasse = (p: ProdutoEstoque) => [p.classe, p.nomeClasse].filter(Boolean).join(' - ');
+const textoClasse = (c: { codigo: string; nome: string }) => [c.codigo, c.nome].filter(Boolean).join(' - ');
 const BOTAO = 'h-[34px] px-3 text-xs font-semibold rounded-md flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed';
 
 /** Enter e seta para baixo vão para o Contado da linha seguinte; seta para cima, para o da anterior */
@@ -42,7 +43,13 @@ function navegar(e: React.KeyboardEvent<HTMLDivElement>) {
 
 export const AcertoEstoqueView: React.FC = () => {
   const [produtos, setProdutos] = useState<ProdutoEstoque[]>([]);
+  /** Há mais produtos com estes filtros do que os 500 que vieram */
+  const [limitado, setLimitado] = useState(false);
   const [carregando, setCarregando] = useState(true);
+  const [busca, setBusca] = useState('');
+  const [listas, setListas] = useState<{ marcas: string[]; classes: { codigo: string; nome: string }[] }>({ marcas: [], classes: [] });
+  /** Muda para recarregar a lista com os mesmos filtros */
+  const [recarga, setRecarga] = useState(0);
   const [contagem, setContagem] = useState<Contagem>({});
   /** "Só contados": as referências fixadas ao ligar (apagar uma contagem não faz a linha sumir enquanto digita) */
   const [soContados, setSoContados] = useState<Set<number> | null>(null);
@@ -98,15 +105,33 @@ export const AcertoEstoqueView: React.FC = () => {
     return fresco;
   }, []);
 
-  const carregar = useCallback(async () => {
+  // Os produtos vêm do servidor já filtrados (no máximo 500); a busca espera o fim da digitação
+  const contados = !!soContados;
+  const ultimoPedido = useRef(0);
+  useEffect(() => {
+    const n = ++ultimoPedido.current;
     setCarregando(true);
-    const [prods, cont] = await Promise.allSettled([fetchProdutosEstoque(), atualizarContagem()]);
-    if (prods.status === 'fulfilled') setProdutos(prods.value);
-    else setErro(prods.reason?.message || 'Erro ao carregar os produtos.');
-    if (cont.status === 'rejected') setErro(`A contagem não foi carregada: ${cont.reason?.message}`);
-    setCarregando(false);
+    const t = setTimeout(() => {
+      fetchProdutosEstoque({ busca: busca.trim(), marca, classe, inativos, comEstoque, contados })
+        .then((r) => {
+          if (n !== ultimoPedido.current) return;
+          setProdutos(r.produtos);
+          setLimitado(r.limitado);
+        })
+        .catch((err) => n === ultimoPedido.current && setErro(err.message || 'Erro ao carregar os produtos.'))
+        .finally(() => n === ultimoPedido.current && setCarregando(false));
+    }, ESPERA_BUSCA);
+    return () => clearTimeout(t);
+  }, [busca, marca, classe, inativos, comEstoque, contados, recarga]);
+
+  const carregar = useCallback(() => {
+    setRecarga((r) => r + 1);
+    atualizarContagem().catch((err) => setErro(`A contagem não foi carregada: ${err.message}`));
+    fetchFiltros()
+      .then(setListas)
+      .catch((err) => setErro(`As marcas e classes não foram carregadas: ${err.message}`));
   }, [atualizarContagem]);
-  useEffect(() => void carregar(), [carregar]);
+  useEffect(() => carregar(), [carregar]);
   useRefreshDaTela(() => !progresso && carregar());
 
   useEffect(() => {
@@ -128,26 +153,19 @@ export const AcertoEstoqueView: React.FC = () => {
     agendados.current.set(p.idRef, { valor, descricao: p.descricao, timer: window.setTimeout(() => gravar(p.idRef, valor, p.descricao), ESPERA_GRAVAR) });
   };
 
-  const pendentes = useMemo(() => produtos.filter((p) => contagem[p.idRef] && contagem[p.idRef].situacao !== 'A'), [produtos, contagem]);
-  const visiveis = useMemo(() => (inativos ? produtos : produtos.filter((p) => p.ativo)), [produtos, inativos]);
-  const marcas = useMemo(() => ordenadas(visiveis.map((p) => p.marca)), [visiveis]);
-  const classes = useMemo(() => ordenadas(visiveis.map(textoClasse)), [visiveis]);
-  // Filtros exclusivos: só a marca e a classe escolhidas na lista
-  const linhas = useMemo(
-    () =>
-      visiveis.filter(
-        (p) => (!soContados || soContados.has(p.idRef)) && (!comEstoque || p.estoque > 0) && (!marca || p.marca === marca) && (!classe || textoClasse(p) === classe),
-      ),
-    [visiveis, soContados, comEstoque, marca, classe],
-  );
-  const filtrando = !!(marca || classe || comEstoque || soContados);
+  // O acerto vale para toda a contagem gravada, não só para os produtos que estão na lista
+  const pendentes = useMemo(() => Object.values(contagem).filter((c) => c.situacao !== 'A'), [contagem]);
+  // Os outros filtros já vêm aplicados do servidor; "Só contados" fica nas referências fixadas ao ligar
+  const linhas = useMemo(() => (soContados ? produtos.filter((p) => soContados.has(p.idRef)) : produtos), [produtos, soContados]);
+  const filtrando = !!(marca || classe || comEstoque || soContados || busca.trim());
 
   /** Folha de contagem com o que está na lista (filtros, busca e ordem da tela) */
   const imprimir = (lista: ProdutoEstoque[], busca: string) => {
     const s = lerSessao();
+    const c = listas.classes.find((x) => x.codigo === classe);
     const filtros = [
       marca && `Marca: ${marca}`,
-      classe && `Classe: ${classe}`,
+      classe && `Classe: ${c ? textoClasse(c) : classe}`,
       busca.trim() && `Busca: "${busca.trim()}"`,
       soContados && 'Só contados',
       comEstoque && 'Somente com estoque',
@@ -165,8 +183,7 @@ export const AcertoEstoqueView: React.FC = () => {
     try {
       await gravarPendentes();
       const fresco = await atualizarContagem();
-      const itens = produtos.filter((p) => fresco[p.idRef] && fresco[p.idRef].situacao !== 'A');
-      setSoContados(new Set(itens.map((p) => p.idRef)));
+      const itens = Object.values(fresco).filter((c) => c.situacao !== 'A');
       let alterados = 0;
       let iguais = 0;
       let falhas = 0;
@@ -188,6 +205,9 @@ export const AcertoEstoqueView: React.FC = () => {
           setContagem((c) => (c[p.idRef] ? { ...c, [p.idRef]: { ...c[p.idRef], situacao: 'E', erro: msg } } : c));
         }
       }
+      // Mostra os que passaram pelo acerto, com o estoque lido de novo da base
+      setSoContados(new Set(itens.map((p) => p.idRef)));
+      setRecarga((r) => r + 1);
       if (alterados + iguais) setSucesso(`Acerto concluído: ${alterados} produto(s) acertado(s)${iguais ? `, ${iguais} já estava(m) certo(s)` : ''}.`);
       if (falhas) setErro(`${falhas} produto(s) não foram acertados (veja a coluna Situação). A contagem deles continua gravada.`);
     } catch (err: any) {
@@ -222,18 +242,19 @@ export const AcertoEstoqueView: React.FC = () => {
         linhas={linhas}
         carregando={carregando}
         chave={(p) => p.idRef}
+        onBusca={setBusca}
         filtros={
           <>
             <select value={marca} onChange={(e) => setMarca(e.target.value)} title="Mostrar só os produtos desta marca" className={`${INPUT_CLASS} !w-48 cursor-pointer whitespace-nowrap overflow-hidden`}>
               <option value="">Todas as marcas</option>
-              {marcas.map((m) => (
+              {listas.marcas.map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
             </select>
             <select value={classe} onChange={(e) => setClasse(e.target.value)} title="Mostrar só os produtos desta classe" className={`${INPUT_CLASS} !w-64 cursor-pointer whitespace-nowrap overflow-hidden`}>
               <option value="">Todas as classes</option>
-              {classes.map((c) => (
-                <option key={c} value={c}>{c}</option>
+              {listas.classes.map((c) => (
+                <option key={c.codigo} value={c.codigo}>{textoClasse(c)}</option>
               ))}
             </select>
             <Toggle
@@ -283,7 +304,7 @@ export const AcertoEstoqueView: React.FC = () => {
               type="button"
               onClick={() => setConfirmar('acertar')}
               disabled={!pendentes.length || !!progresso}
-              title="Acertar o estoque de todos os produtos contados e ainda não acertados"
+              title="Acertar o estoque de todos os produtos contados e ainda não acertados, inclusive os que não estão na lista"
               className={`${BOTAO} text-white bg-marca-600 hover:bg-marca-700 active:bg-marca-800 shadow-sm`}
             >
               {progresso ? (
@@ -296,6 +317,11 @@ export const AcertoEstoqueView: React.FC = () => {
                 </>
               )}
             </button>
+            {limitado && (
+              <span className="text-[11px] text-amber-600 dark:text-amber-400 whitespace-nowrap" title="A lista traz no máximo 500 produtos para carregar rápido">
+                Mostrando os 500 primeiros: use a busca ou os filtros para achar os outros.
+              </span>
+            )}
           </div>
         )}
         vazio={filtrando ? 'Nenhum produto com estes filtros.' : 'Nenhum produto com estoque nesta empresa.'}

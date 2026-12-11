@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { consultar, consultarComLimite, consultarUm, executar, hojeISO, agoraISO, BmapiError, Linha } from './bmapi.js';
+import { consultar, consultarComLimite, consultarUm, executar, hojeISO, agoraISO, BmapiError, Linha, sqlListaInteiros } from './bmapi.js';
 import { config } from './config.js';
 
 /**
@@ -17,6 +17,9 @@ const HISTORICO = 'AJUSTE DE ESTOQUE (CONTAGEM)';
 /** Contagem gravada na base do ERP, vista por todos os terminais (sql/001_contagem.sql) */
 const CONTAGEM = 'ESP_ACE_CONTAGEM';
 const TAM_LOTE = 2000;
+/** Máximo de linhas da lista; acima disso, a tela pede para filtrar */
+const LIMITE = 500;
+const MAX_LOTES = 10;
 /** Unidades contadas com 3 casas decimais (e os produtos de balança); as demais, em inteiros */
 // ponytail: lista fixa de unidades; ler do cadastro de unidades se aparecer outra fracionada
 const UN_FRACIONADA = new Set(['KG', 'G', 'GR', 'M', 'MT', 'MTS', 'M2', 'M3', 'L', 'LT', 'ML']);
@@ -51,6 +54,13 @@ async function lerEmLotes(sql: string, params: Record<string, any>, chave: strin
     if (!rows.length || (rows.length < TAM_LOTE && !truncated)) return lista;
     ult = Number(rows[rows.length - 1][chave]);
   }
+}
+
+/** IN com muitos IDs, em partes de 1.000: cada parte cabe no maxRows do servidor (5.000 por padrão) */
+async function consultarPorIds(sql: (lista: string) => string, ids: number[], params: Record<string, any> = {}): Promise<Linha[]> {
+  const res: Linha[] = [];
+  for (let i = 0; i < ids.length; i += 1000) res.push(...(await consultar(sql(sqlListaInteiros(ids.slice(i, i + 1000))), params)));
+  return res;
 }
 
 const erroDe = (err: any) => String(err?.message || err || 'Erro desconhecido.');
@@ -181,28 +191,102 @@ export function createEstoqueRouter() {
   const router = Router();
 
   /**
-   * GET /api/estoque/produtos : produtos (ativos e inativos, a tela filtra) com a referência ativa e o estoque da empresa,
-   * mais o nome da classe (PRODUTOSCLASSE.DESCRICAO).
+   * GET /api/estoque/produtos?busca=&marca=&classe=&inativos=1&comEstoque=1&contados=1 : até LIMITE referências,
+   * em ordem de descrição, já filtradas aqui: ler a tabela toda levava quase 1 min num servidor remoto (Retensul).
+   * Sem JOIN (no DBISAM remoto levava minutos): os produtos vêm em lotes pela descrição (ORDER BY só DESCRICAO, que
+   * usa o índice; com ", ID" ia de 1 s para 10 s) e cada lote busca as referências ativas e o estoque pelo ID.
+   * "Com estoque" e "contados" partem das referências (poucas) e restringem os produtos por IN, em vez de varrer
+   * a tabela. Lê mais lotes enquanto faltar linha (produto sem referência ou sem estoque na empresa), até MAX_LOTES.
+   * limitado = há mais produtos além dos que vieram.
    */
-  router.get('/estoque/produtos', async (_req: Request, res: Response) => {
+  router.get('/estoque/produtos', async (req: Request, res: Response) => {
     try {
-      const descClasse = new Map(
-        (await consultar('SELECT CLASSE classe, DESCRICAO descricao FROM PRODUTOSCLASSE')).map((r) => [String(r.classe || '').trim(), String(r.descricao || '').trim()]),
-      );
-      const lista = await lerEmLotes(
-        `SELECT R.ID id_ref, A.ID id, A.DESCRICAO descricao, A.MARCA marca, A.CLASSE classe, A.UNVENDA un, A.ATIVO ativo,
-                A.BALANCA balanca, E.ESTOQUE estoque, E.RESV_DAV resv_dav, E.RESV_OS resv_os,
-                E.RESV_PV resv_pv, E.RESV_EF resv_ef
-           FROM PRODUTOSPRINCIPAL A
-           JOIN PRODUTOSREFERENCIA R ON R.ID_PRODUTO = A.ID AND R.ATIVO = 'S'
-           JOIN PRODUTOSREFEMPRESA E ON E.ID_REF = R.ID
-          WHERE E.ID_EMPRESA = :emp AND R.ID > :ult
-          ORDER BY id_ref TOP ${TAM_LOTE}`,
-        { emp: config.idEmpresa },
-        'id_ref',
-      );
-      res.json(
-        lista
+      const q = req.query as Record<string, string | undefined>;
+      const emp = config.idEmpresa;
+      const conds: string[] = [];
+      const params: Record<string, any> = {};
+      if (q.inativos !== '1') conds.push("ATIVO = 'S'");
+      if (q.marca) {
+        conds.push('MARCA = :marca');
+        params.marca = q.marca;
+      }
+      if (q.classe) {
+        // a classe escolhida e as filhas dela ("068" traz também "068.009")
+        conds.push('(CLASSE = :classe OR CLASSE LIKE :subclasse)');
+        params.classe = q.classe;
+        params.subclasse = `${q.classe}.%`;
+      }
+      const busca = String(q.busca || '').trim().toUpperCase();
+      if (busca) {
+        conds.push(`(UPPER(DESCRICAO) LIKE :busca OR UPPER(MARCA) LIKE :busca${/^\d{1,9}$/.test(busca) ? ' OR ID = :cod' : ''})`);
+        params.busca = `%${busca}%`;
+        params.cod = Number(busca);
+      }
+      const classes = consultar('SELECT CLASSE classe, DESCRICAO descricao FROM PRODUTOSCLASSE');
+      classes.catch(() => {});
+
+      // Referências permitidas pelos toggles (null = todas)
+      let permitidas: Set<number> | null = null;
+      const restringir = (refs: Linha[]) => {
+        const ids = refs.map((r) => Number(r.id_ref));
+        permitidas = new Set(permitidas ? ids.filter((id) => permitidas!.has(id)) : ids);
+      };
+      if (q.contados === '1') restringir(await lerEmLotes(`SELECT ID id, ID_REF id_ref FROM ${CONTAGEM} WHERE ID_EMPRESA = :emp AND ID > :ult ORDER BY id TOP ${TAM_LOTE}`, { emp }, 'id'));
+      if (q.comEstoque === '1') restringir(await lerEmLotes(`SELECT ID_REF id_ref FROM PRODUTOSREFEMPRESA WHERE ID_EMPRESA = :emp AND ESTOQUE > 0 AND ID_REF > :ult ORDER BY id_ref TOP ${TAM_LOTE}`, { emp }, 'id_ref'));
+      let refsPermitidas: Linha[] | null = null;
+      if (permitidas) {
+        refsPermitidas = await consultarPorIds((l) => `SELECT ID id, ID_PRODUTO id_produto FROM PRODUTOSREFERENCIA WHERE ATIVO = 'S' AND ID IN (${l})`, [...(permitidas as Set<number>)]);
+        // ponytail: um IN só com todos os produtos (a consulta tem TOP, não corta no maxRows); 9 mil IDs na base local ok
+        conds.push(`ID IN (${sqlListaInteiros([...new Set(refsPermitidas.map((r) => r.id_produto))])})`);
+      }
+
+      const lista: Linha[] = [];
+      const vistos = new Set<number>();
+      let ult: string | null = null;
+      let cheio = false;
+      for (let lote = 0; lote < MAX_LOTES && lista.length < LIMITE; lote++) {
+        // Continua da última descrição lida (>=, pulando os produtos já vistos: descrições repetidas)
+        const where = [...conds, ...(ult !== null ? ['DESCRICAO >= :ud'] : [])];
+        const lidos = await consultar(
+          `SELECT ID id, DESCRICAO descricao, MARCA marca, CLASSE classe, UNVENDA un, ATIVO ativo, BALANCA balanca
+             FROM PRODUTOSPRINCIPAL ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+            ORDER BY DESCRICAO TOP ${LIMITE}`,
+          { ...params, ud: ult ?? '' },
+        );
+        cheio = lidos.length === LIMITE;
+        const prods = lidos.filter((a) => !vistos.has(Number(a.id)));
+        if (!prods.length) break;
+        for (const a of prods) vistos.add(Number(a.id));
+        ult = String(lidos[lidos.length - 1].descricao ?? '');
+        const ids = new Set(prods.map((a) => Number(a.id)));
+        const refs = refsPermitidas
+          ? refsPermitidas.filter((r) => ids.has(Number(r.id_produto)))
+          : await consultar(`SELECT ID id, ID_PRODUTO id_produto FROM PRODUTOSREFERENCIA WHERE ATIVO = 'S' AND ID_PRODUTO IN (${sqlListaInteiros([...ids])})`);
+        const estoques = new Map(
+          (
+            await consultar(
+              `SELECT ID_REF id_ref, ESTOQUE estoque, RESV_DAV resv_dav, RESV_OS resv_os, RESV_PV resv_pv, RESV_EF resv_ef
+                 FROM PRODUTOSREFEMPRESA WHERE ID_EMPRESA = :emp AND ID_REF IN (${sqlListaInteiros(refs.map((r) => r.id))})`,
+              { emp },
+            )
+          ).map((e) => [Number(e.id_ref), e]),
+        );
+        // mesmo resultado do JOIN: produto → referência ativa → estoque da empresa
+        const porProduto = new Map<number, Linha[]>();
+        for (const r of refs) porProduto.set(Number(r.id_produto), [...(porProduto.get(Number(r.id_produto)) ?? []), r]);
+        for (const a of prods) {
+          for (const r of porProduto.get(Number(a.id)) ?? []) {
+            const e = estoques.get(Number(r.id));
+            if (e) lista.push({ ...a, ...e });
+          }
+        }
+        if (!cheio) break;
+      }
+      const descClasse = new Map((await classes).map((r) => [String(r.classe || '').trim(), String(r.descricao || '').trim()]));
+      res.json({
+        limitado: lista.length > LIMITE || cheio,
+        produtos: lista
+          .slice(0, LIMITE)
           .map((r) => {
             const un = String(r.un || '').trim().toUpperCase();
             const classe = String(r.classe || '').trim();
@@ -224,7 +308,27 @@ export function createEstoqueRouter() {
             };
           })
           .sort((a, b) => a.descricao.localeCompare(b.descricao, 'pt-BR')),
-      );
+      });
+    } catch (err: any) {
+      res.status(err?.status || 500).json({ error: err.message });
+    }
+  });
+
+  /** GET /api/estoque/filtros : as marcas e as classes do cadastro, para as listas dos filtros */
+  router.get('/estoque/filtros', async (_req: Request, res: Response) => {
+    try {
+      const [marcas, classes] = await Promise.all([
+        consultar('SELECT MARCA marca FROM PRODUTOSMARCAS'),
+        consultar('SELECT CLASSE classe, DESCRICAO descricao FROM PRODUTOSCLASSE'),
+      ]);
+      const pt = (a: string, b: string) => a.localeCompare(b, 'pt-BR');
+      res.json({
+        marcas: [...new Set(marcas.map((r) => String(r.marca || '').trim()).filter(Boolean))].sort(pt),
+        classes: classes
+          .map((r) => ({ codigo: String(r.classe || '').trim(), nome: String(r.descricao || '').trim() }))
+          .filter((c) => c.codigo)
+          .sort((a, b) => pt(a.codigo, b.codigo)),
+      });
     } catch (err: any) {
       res.status(err?.status || 500).json({ error: err.message });
     }

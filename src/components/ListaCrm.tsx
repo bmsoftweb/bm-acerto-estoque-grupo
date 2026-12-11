@@ -84,6 +84,8 @@ interface Props<T> {
   filtros?: React.ReactNode;
   /** Busca por texto nas linhas (padrão: ligada) */
   buscar?: boolean;
+  /** Avisa o texto da busca a cada mudança (para buscar também no servidor) */
+  onBusca?: (texto: string) => void;
   /** "N por página" e paginação (padrão: ligada). Desligar em árvores e painéis */
   paginar?: boolean;
   /** Linha destacada controlada pela tela (ex.: setas na pesquisa); rola até ela */
@@ -95,7 +97,7 @@ interface Props<T> {
   className?: string;
 }
 
-export function ListaCrm<T>({ id, colunas, linhas: linhasOrigem, chave, ordenavel = true, carregando, vazio, onEditar, acoes, acoesEmMenu, detalhe, expansivel, aberta, onAlternar, rodape, ordemExterna, onOrdenar, extraMenu, onNovo, rotuloNovo = 'Novo', barraExtra, filtros, buscar = true, paginar = true, selecionada: selecionadaExt, onClique, visiveisPadrao, className = 'max-h-[calc(100vh-var(--altura-topo))]' }: Props<T>) {
+export function ListaCrm<T>({ id, colunas, linhas: linhasOrigem, chave, ordenavel = true, carregando, vazio, onEditar, acoes, acoesEmMenu, detalhe, expansivel, aberta, onAlternar, rodape, ordemExterna, onOrdenar, extraMenu, onNovo, rotuloNovo = 'Novo', barraExtra, filtros, buscar = true, onBusca, paginar = true, selecionada: selecionadaExt, onClique, visiveisPadrao, className = 'max-h-[calc(100vh-var(--altura-topo))]' }: Props<T>) {
   const padrao: Prefs = { ...PADRAO, visiveis: visiveisPadrao ?? null };
   const [prefs, setPrefs] = useState<Prefs>(padrao);
   const [ordem, setOrdem] = useState<{ key: string; dir: 'asc' | 'desc' } | null>(null);
@@ -368,9 +370,9 @@ export function ListaCrm<T>({ id, colunas, linhas: linhasOrigem, chave, ordenave
           {buscar && (
             <div className="relative w-52 sm:w-64 shrink-0">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-stone-400 pointer-events-none" />
-              <input type="text" value={busca} onChange={(e) => { setBusca(e.target.value); setPagina(1); }} onFocus={(e) => e.target.select()} placeholder="Buscar…" className={`${INPUT_CLASS} pl-9 pr-8`} />
+              <input type="text" value={busca} onChange={(e) => { setBusca(e.target.value); setPagina(1); onBusca?.(e.target.value); }} onFocus={(e) => e.target.select()} placeholder="Buscar…" className={`${INPUT_CLASS} pl-9 pr-8`} />
               {busca && (
-                <button type="button" onClick={() => { setBusca(''); setPagina(1); }} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 cursor-pointer">
+                <button type="button" onClick={() => { setBusca(''); setPagina(1); onBusca?.(''); }} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 cursor-pointer">
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}

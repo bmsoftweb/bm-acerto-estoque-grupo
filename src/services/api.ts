@@ -111,8 +111,26 @@ export interface ProdutoEstoque {
   casas: number;
 }
 
-export async function fetchProdutosEstoque(): Promise<ProdutoEstoque[]> {
-  return get('/api/estoque/produtos');
+/** Filtros da lista, aplicados no servidor (que traz no máximo 500) */
+export interface FiltroProdutos {
+  busca?: string;
+  marca?: string;
+  classe?: string;
+  inativos?: boolean;
+  comEstoque?: boolean;
+  contados?: boolean;
+}
+
+/** limitado = há mais produtos com estes filtros além dos que vieram */
+export async function fetchProdutosEstoque(f: FiltroProdutos): Promise<{ produtos: ProdutoEstoque[]; limitado: boolean }> {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(f)) if (v) q.set(k, v === true ? '1' : String(v));
+  return get(`/api/estoque/produtos?${q}`);
+}
+
+/** Marcas e classes do cadastro, para as listas dos filtros */
+export async function fetchFiltros(): Promise<{ marcas: string[]; classes: { codigo: string; nome: string }[] }> {
+  return get('/api/estoque/filtros');
 }
 
 /** Contagem gravada na base (ESP_ACE_CONTAGEM), a mesma em todos os terminais */
