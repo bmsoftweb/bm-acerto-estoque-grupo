@@ -10,7 +10,7 @@ claro/escuro), com a paleta âmbar da BMsoft e uma tela só, **Acerto de Estoque
    lista (só o valor escolhido) e os toggles "Só contados", "Somente com estoque" (estoque diferente de zero,
    positivo ou negativo) e "Exibir inativos" (produto com `ATIVO <> 'S'` ou referência com `ATIVO = 'N'`, marcados
    como INATIVO; outros valores no `ATIVO` da referência, como "1" e "2", contam como ativa).
-   A lista traz no máximo 500 produtos, em ordem de descrição, já filtrados no servidor (busca, marca, classe e os
+   A lista traz no máximo 2.000 produtos (no filtro dá para escolher 1.000, 5.000 ou tudo), em ordem de descrição, já filtrados no servidor (busca, marca, classe e os
    toggles); passando disso, a barra avisa para filtrar. Os produtos vêm em lotes e cada lote busca as referências e
    o estoque pelo ID, sem JOIN (no DBISAM de um servidor remoto o JOIN levava minutos). A busca procura na descrição,
    na marca, no código do produto e no código e EAN da referência; a classe traz também as filhas ("068" traz "068.009"). As listas de marca e classe vêm do
@@ -59,6 +59,12 @@ Leitura: `PRODUTOSPRINCIPAL`, `PRODUTOSREFERENCIA`, `PRODUTOSCLASSE`. Leitura e 
 `PRODUTOSCARDEX` (inclusão dos lançamentos de ajuste), `ESP_ACE_CONTAGEM` (própria do app: a contagem).
 
 ## Histórico
+
+### 1.0.3 — 14/12/2026
+- A lista traz 2.000 linhas (antes 500); no filtro, ao lado da classe, dá para escolher 1.000, 2.000, 5.000 ou
+  tudo. Na base local, "tudo" (19.386 linhas) leva ~4 s.
+- Referências e estoque de cada lote lidos em partes de 1.000, para o servidor não cortar a consulta.
+- Registros por página: além de 10, 25, 50 e 100, agora 1.000 e "Tudo".
 
 ### 1.0.2 — 11/12/2026
 - Lista por referência: uma linha para cada referência do produto (o cliente pode usar várias), com a coluna

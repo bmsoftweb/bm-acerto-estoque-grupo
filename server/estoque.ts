@@ -19,7 +19,7 @@ const HISTORICO = 'AJUSTE DE ESTOQUE (CONTAGEM)';
 const CONTAGEM = 'ESP_ACE_CONTAGEM';
 const TAM_LOTE = 2000;
 /** Máximo de linhas da lista; acima disso, a tela pede para filtrar */
-const LIMITE = 500;
+const LIMITE = 2000;
 const MAX_LOTES = 10;
 /** Unidades contadas com 3 casas decimais (e os produtos de balança); as demais, em inteiros */
 // ponytail: lista fixa de unidades; ler do cadastro de unidades se aparecer outra fracionada
@@ -192,7 +192,8 @@ export function createEstoqueRouter() {
   const router = Router();
 
   /**
-   * GET /api/estoque/produtos?busca=&marca=&classe=&inativos=1&comEstoque=1&contados=1 : até LIMITE referências,
+   * GET /api/estoque/produtos?busca=&marca=&classe=&inativos=1&comEstoque=1&contados=1&limite= : até `limite`
+   * referências (1000, 2000, 5000 ou tudo; padrão LIMITE),
    * em ordem de descrição, já filtradas aqui: ler a tabela toda levava quase 1 min num servidor remoto (Retensul).
    * Sem JOIN (no DBISAM remoto levava minutos): os produtos vêm em lotes pela descrição (ORDER BY só DESCRICAO, que
    * usa o índice; com ", ID" ia de 1 s para 10 s) e cada lote busca as referências e o estoque pelo ID. A referência
@@ -205,6 +206,10 @@ export function createEstoqueRouter() {
     try {
       const q = req.query as Record<string, string | undefined>;
       const emp = config.idEmpresa;
+      // limite escolhido na tela: 1000, 2000, 5000 ou tudo; os lotes ficam em até TAM_LOTE (abaixo do maxRows)
+      const limite = q.limite === 'tudo' ? Infinity : [1000, 2000, 5000].includes(Number(q.limite)) ? Number(q.limite) : LIMITE;
+      const tamLote = Math.min(limite, TAM_LOTE);
+      const maxLotes = limite === Infinity ? Infinity : MAX_LOTES * Math.ceil(limite / tamLote);
       const conds: string[] = [];
       const params: Record<string, any> = {};
       // Com os inativos também, a condição continua citando o ATIVO: assim o DBISAM usa o índice dele. Sem ela, a
@@ -260,16 +265,16 @@ export function createEstoqueRouter() {
       const vistos = new Set<number>();
       let ult: string | null = null;
       let cheio = false;
-      for (let lote = 0; lote < MAX_LOTES && lista.length < LIMITE; lote++) {
+      for (let lote = 0; lote < maxLotes && lista.length < limite; lote++) {
         // Continua da última descrição lida (>=, pulando os produtos já vistos: descrições repetidas)
         const where = [...conds, ...(ult !== null ? ['DESCRICAO >= :ud'] : [])];
         const lidos = await consultar(
           `SELECT ID id, DESCRICAO descricao, MARCA marca, CLASSE classe, UNVENDA un, ATIVO ativo, BALANCA balanca
              FROM PRODUTOSPRINCIPAL ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-            ORDER BY DESCRICAO TOP ${LIMITE}`,
+            ORDER BY DESCRICAO TOP ${tamLote}`,
           { ...params, ud: ult ?? '' },
         );
-        cheio = lidos.length === LIMITE;
+        cheio = lidos.length === tamLote;
         const prods = lidos.filter((a) => !vistos.has(Number(a.id)));
         if (!prods.length) break;
         for (const a of prods) vistos.add(Number(a.id));
@@ -277,12 +282,13 @@ export function createEstoqueRouter() {
         const ids = new Set(prods.map((a) => Number(a.id)));
         const refs = refsPermitidas
           ? refsPermitidas.filter((r) => ids.has(Number(r.id_produto)))
-          : (await consultar(`SELECT ${COLS_REF} FROM PRODUTOSREFERENCIA WHERE ID_PRODUTO IN (${sqlListaInteiros([...ids])})`)).filter(refOk);
+          : (await consultarPorIds((l) => `SELECT ${COLS_REF} FROM PRODUTOSREFERENCIA WHERE ID_PRODUTO IN (${l})`, [...ids])).filter(refOk);
         const estoques = new Map(
           (
-            await consultar(
-              `SELECT ID_REF id_ref, ESTOQUE estoque, RESV_DAV resv_dav, RESV_OS resv_os, RESV_PV resv_pv, RESV_EF resv_ef
-                 FROM PRODUTOSREFEMPRESA WHERE ID_EMPRESA = :emp AND ID_REF IN (${sqlListaInteiros(refs.map((r) => r.id))})`,
+            await consultarPorIds(
+              (l) => `SELECT ID_REF id_ref, ESTOQUE estoque, RESV_DAV resv_dav, RESV_OS resv_os, RESV_PV resv_pv, RESV_EF resv_ef
+                 FROM PRODUTOSREFEMPRESA WHERE ID_EMPRESA = :emp AND ID_REF IN (${l})`,
+              refs.map((r) => Number(r.id)),
               { emp },
             )
           ).map((e) => [Number(e.id_ref), e]),
@@ -300,9 +306,9 @@ export function createEstoqueRouter() {
       }
       const descClasse = new Map((await classes).map((r) => [String(r.classe || '').trim(), String(r.descricao || '').trim()]));
       res.json({
-        limitado: lista.length > LIMITE || cheio,
+        limitado: lista.length > limite || cheio,
         produtos: lista
-          .slice(0, LIMITE)
+          .slice(0, limite)
           .map((r) => {
             const un = String(r.un || '').trim().toUpperCase();
             const classe = String(r.classe || '').trim();

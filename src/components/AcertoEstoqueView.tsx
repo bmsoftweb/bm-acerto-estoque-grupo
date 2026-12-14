@@ -43,8 +43,10 @@ function navegar(e: React.KeyboardEvent<HTMLDivElement>) {
 
 export const AcertoEstoqueView: React.FC = () => {
   const [produtos, setProdutos] = useState<ProdutoEstoque[]>([]);
-  /** Há mais produtos com estes filtros do que os 500 que vieram */
+  /** Há mais produtos com estes filtros do que os que vieram (limite) */
   const [limitado, setLimitado] = useState(false);
+  /** Quantas linhas trazer: '1000', '2000', '5000' ou 'tudo' */
+  const [limite, setLimite] = useState('2000');
   const [carregando, setCarregando] = useState(true);
   const [busca, setBusca] = useState('');
   const [listas, setListas] = useState<{ marcas: string[]; classes: { codigo: string; nome: string }[] }>({ marcas: [], classes: [] });
@@ -105,14 +107,14 @@ export const AcertoEstoqueView: React.FC = () => {
     return fresco;
   }, []);
 
-  // Os produtos vêm do servidor já filtrados (no máximo 500); a busca espera o fim da digitação
+  // Os produtos vêm do servidor já filtrados (no máximo o limite escolhido); a busca espera o fim da digitação
   const contados = !!soContados;
   const ultimoPedido = useRef(0);
   useEffect(() => {
     const n = ++ultimoPedido.current;
     setCarregando(true);
     const t = setTimeout(() => {
-      fetchProdutosEstoque({ busca: busca.trim(), marca, classe, inativos, comEstoque, contados })
+      fetchProdutosEstoque({ limite, busca: busca.trim(), marca, classe, inativos, comEstoque, contados })
         .then((r) => {
           if (n !== ultimoPedido.current) return;
           setProdutos(r.produtos);
@@ -122,7 +124,7 @@ export const AcertoEstoqueView: React.FC = () => {
         .finally(() => n === ultimoPedido.current && setCarregando(false));
     }, ESPERA_BUSCA);
     return () => clearTimeout(t);
-  }, [busca, marca, classe, inativos, comEstoque, contados, recarga]);
+  }, [limite, busca, marca, classe, inativos, comEstoque, contados, recarga]);
 
   const carregar = useCallback(() => {
     setRecarga((r) => r + 1);
@@ -258,6 +260,12 @@ export const AcertoEstoqueView: React.FC = () => {
                 <option key={c.codigo} value={c.codigo}>{textoClasse(c)}</option>
               ))}
             </select>
+            <select value={limite} onChange={(e) => setLimite(e.target.value)} title="Quantos produtos trazer: quanto mais linhas, mais demora para carregar" className={`${INPUT_CLASS} !w-32 cursor-pointer whitespace-nowrap`}>
+              {['1000', '2000', '5000'].map((n) => (
+                <option key={n} value={n}>{Number(n).toLocaleString('pt-BR')} linhas</option>
+              ))}
+              <option value="tudo">Tudo</option>
+            </select>
             <Toggle
               size="sm"
               checked={!!soContados}
@@ -319,8 +327,8 @@ export const AcertoEstoqueView: React.FC = () => {
               )}
             </button>
             {limitado && (
-              <span className="text-[11px] text-amber-600 dark:text-amber-400 whitespace-nowrap" title="A lista traz no máximo 500 produtos para carregar rápido">
-                Mostrando os 500 primeiros: use a busca ou os filtros para achar os outros.
+              <span className="text-[11px] text-amber-600 dark:text-amber-400 whitespace-nowrap" title="A quantidade de linhas fica no filtro ao lado da classe">
+                Mostrando os {Number(limite).toLocaleString('pt-BR')} primeiros: use a busca, os filtros ou traga mais linhas.
               </span>
             )}
           </div>

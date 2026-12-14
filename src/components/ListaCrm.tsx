@@ -387,9 +387,10 @@ export function ListaCrm<T>({ id, colunas, linhas: linhasOrigem, chave, ordenave
             {typeof barraExtra === 'function' ? barraExtra({ linhas: filtradas, busca }) : barraExtra}
             {paginar && (
               <select value={limite} onChange={(e) => { setLimite(Number(e.target.value)); setPagina(1); }} title="Registros por página" className={`${INPUT_CLASS} !w-auto shrink-0 cursor-pointer`}>
-                {[10, 25, 50, 100].map((n) => (
+                {/* Infinity = Tudo: o slice e o total de páginas já lidam com ele */}
+                {[10, 25, 50, 100, 1000, Infinity].map((n) => (
                   <option key={n} value={n}>
-                    {n} por página
+                    {n === Infinity ? 'Tudo' : `${n.toLocaleString('pt-BR')} por página`}
                   </option>
                 ))}
               </select>

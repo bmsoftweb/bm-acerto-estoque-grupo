@@ -115,8 +115,10 @@ export interface ProdutoEstoque {
   casas: number;
 }
 
-/** Filtros da lista, aplicados no servidor (que traz no máximo 500) */
+/** Filtros da lista, aplicados no servidor (que traz no máximo `limite` linhas; padrão 2.000) */
 export interface FiltroProdutos {
+  /** '1000', '2000', '5000' ou 'tudo' */
+  limite?: string;
   busca?: string;
   marca?: string;
   classe?: string;
